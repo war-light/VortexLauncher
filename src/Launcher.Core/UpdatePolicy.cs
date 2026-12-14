@@ -60,72 +60,45 @@ public static class LauncherUpdateModes
     };
 }
 
-/// <summary>How far an update notice is allowed to travel. Asked once on first run, because the
-/// honest answer depends on something the launcher cannot infer: whether this player wants a
-/// background process on their machine.</summary>
+/// <summary>How far an update notice is allowed to travel: the banner only, or the tray as well.
+///
+/// Not asked up front. A player who has just opened the launcher wants to play, and "how should we
+/// tell you about updates" means nothing before they have seen one. So the launcher starts with the
+/// banner, and the first banner it shows carries a one-line "keep me posted when closed?" question.
+/// The answer is what moves the reach off <see cref="Unset"/>.</summary>
 public static class NotificationReaches
 {
-    /// <summary>Not yet chosen. Drives the first-run prompt, and is why the field is nullable in
-    /// the file: a schema-1 settings file has no value here, and those players get asked too.</summary>
+    /// <summary>Not yet chosen. Behaves exactly like <see cref="InApp"/>, and additionally means the
+    /// next update banner asks. A schema-1 settings file has no value here and lands on this too.</summary>
     public const string Unset = "unset";
 
     /// <summary>A banner in the launcher window. No new process, no OS integration, and the player
     /// finds out when they open the launcher — which is when they were going to play anyway.</summary>
     public const string InApp = "in-app";
 
-    /// <summary>The banner plus a native OS notification, while the launcher is running.</summary>
-    public const string System = "system";
-
-    /// <summary>The launcher stays in the tray when its window is closed and keeps checking, so a
-    /// notice arrives without the launcher being open. The only reach that costs a resident
-    /// process, which is exactly why it is not a default.</summary>
+    /// <summary>The launcher stays in the tray when its window is closed, starts at login, and keeps
+    /// checking, so a native notification arrives without the launcher being open. The only reach
+    /// that costs a resident process, which is exactly why it is never a default.</summary>
     public const string Background = "background";
 
     /// <summary>Unrecognised reads as <see cref="InApp"/> — the least reach, never a silent
-    /// promotion to a resident process. Missing/blank stays <see cref="Unset"/> so the first-run
-    /// prompt still fires; only an explicit choice clears it.</summary>
+    /// promotion to a resident process. That includes <c>"system"</c>, a retired reach (desktop
+    /// notifications only while the window was open) whose players keep their "answered" state.
+    /// Missing/blank stays <see cref="Unset"/> so the banner still asks.</summary>
     public static string Normalize(string? reach) => reach?.Trim().ToLowerInvariant() switch
     {
         null or "" or Unset => Unset,
-        System => System,
         Background => Background,
         _ => InApp,
     };
 
-    /// <summary>True once the player has answered the first-run question.</summary>
+    /// <summary>True once the player has answered the banner's question.</summary>
     public static bool IsChosen(string? reach) => Normalize(reach) != Unset;
 
-    /// <summary>Whether this reach wants an OS-level notification at all. Both System and
-    /// Background do; the tray one would be pointless without it.</summary>
-    public static bool WantsSystemNotifications(string? reach) =>
-        Normalize(reach) is System or Background;
+    /// <summary>Whether this reach wants an OS-level notification. Only the tray one does: with the
+    /// window open, the banner has already said it.</summary>
+    public static bool WantsSystemNotifications(string? reach) => Normalize(reach) == Background;
 
     /// <summary>Whether closing the window should leave the launcher resident.</summary>
     public static bool WantsTray(string? reach) => Normalize(reach) == Background;
-}
-
-/// <summary>How often the launcher re-checks the feed while it is running.
-///
-/// Clamped rather than free, and the floor is not arbitrary: the beta channel asks
-/// <see cref="GitHubApiFeed"/> FIRST (see <see cref="ChannelFeeds"/>) and that is unauthenticated
-/// GitHub API at 60 requests/hour, shared with every other thing on the box using it. A launcher
-/// left open for a week at a one-minute interval would spend that budget and degrade its own feed.</summary>
-public static class UpdateCheckInterval
-{
-    /// <summary>Startup only — no repeating timer.</summary>
-    public const int Never = 0;
-
-    public const int MinimumMinutes = 15;
-    public const int MaximumMinutes = 24 * 60;
-    public const int DefaultMinutes = 4 * 60;
-
-    /// <summary>Negative reads as <see cref="Never"/> rather than as an error, and anything inside
-    /// the range is taken as given; only values below the floor are lifted to it.</summary>
-    public static int Normalize(int minutes) => minutes switch
-    {
-        <= 0 => Never,
-        < MinimumMinutes => MinimumMinutes,
-        > MaximumMinutes => MaximumMinutes,
-        _ => minutes,
-    };
 }

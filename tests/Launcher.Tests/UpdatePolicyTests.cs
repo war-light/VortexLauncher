@@ -32,7 +32,7 @@ public class UpdatePolicyTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("unset")]
-    public void A_missing_notification_reach_stays_unset_so_first_run_still_asks(string? stored)
+    public void A_missing_notification_reach_stays_unset_so_the_banner_still_asks(string? stored)
     {
         Assert.Equal(NotificationReaches.Unset, NotificationReaches.Normalize(stored));
         Assert.False(NotificationReaches.IsChosen(stored));
@@ -51,27 +51,25 @@ public class UpdatePolicyTests
     }
 
     [Fact]
-    public void Only_the_background_reach_wants_a_tray_and_both_loud_reaches_notify()
+    public void Only_the_background_reach_wants_a_tray_or_system_notifications()
     {
-        Assert.True(NotificationReaches.WantsSystemNotifications(NotificationReaches.System));
         Assert.True(NotificationReaches.WantsSystemNotifications(NotificationReaches.Background));
         Assert.False(NotificationReaches.WantsSystemNotifications(NotificationReaches.InApp));
 
         Assert.True(NotificationReaches.WantsTray(NotificationReaches.Background));
-        Assert.False(NotificationReaches.WantsTray(NotificationReaches.System));
+        Assert.False(NotificationReaches.WantsTray(NotificationReaches.InApp));
     }
 
-    [Theory]
-    [InlineData(0, UpdateCheckInterval.Never)]
-    [InlineData(-5, UpdateCheckInterval.Never)]
-    [InlineData(1, UpdateCheckInterval.MinimumMinutes)]
-    [InlineData(14, UpdateCheckInterval.MinimumMinutes)]
-    [InlineData(60, 60)]
-    [InlineData(99999, UpdateCheckInterval.MaximumMinutes)]
-    public void The_check_interval_is_clamped(int stored, int expected) =>
-        // The floor is not cosmetic: the beta channel asks the unauthenticated GitHub API first, at
-        // 60 requests/hour, and a launcher left open at a one-minute interval would spend it.
-        Assert.Equal(expected, UpdateCheckInterval.Normalize(stored));
+    [Fact]
+    public void The_retired_system_reach_becomes_the_banner_and_stays_answered()
+    {
+        // Players who picked "desktop notifications while open" are not re-asked, and are not
+        // promoted to a resident process they never chose.
+        Assert.Equal(NotificationReaches.InApp, NotificationReaches.Normalize("system"));
+        Assert.True(NotificationReaches.IsChosen("system"));
+        Assert.False(NotificationReaches.WantsTray("system"));
+        Assert.False(NotificationReaches.WantsSystemNotifications("system"));
+    }
 }
 
 /// <summary>Round-tripping settings.json, including the migration that matters: a schema-1 file
@@ -102,8 +100,7 @@ public sealed class LauncherSettingsStoreTests : IDisposable
         // …and everything it could not have said lands on the shipped default.
         Assert.Equal(GameUpdateModes.Download, loaded.GameUpdates);
         Assert.Equal(LauncherUpdateModes.Automatic, loaded.LauncherUpdates);
-        Assert.Equal(UpdateCheckInterval.DefaultMinutes, loaded.UpdateCheckMinutes);
-        // The one thing with no defensible default: an existing player is asked once, same as a new one.
+        // An existing player is asked once, from the next update banner, same as a new one.
         Assert.False(loaded.HasChosenNotificationReach);
         Assert.Equal(LauncherSettings.CurrentSchema, loaded.Schema);
     }
@@ -117,7 +114,6 @@ public sealed class LauncherSettingsStoreTests : IDisposable
             GameUpdates = GameUpdateModes.Install,
             LauncherUpdates = LauncherUpdateModes.Off,
             NotificationReach = NotificationReaches.Background,
-            UpdateCheckMinutes = 30,
             StartWithSystem = true,
         };
         Store().Save(written);
@@ -127,7 +123,6 @@ public sealed class LauncherSettingsStoreTests : IDisposable
         Assert.Equal(written.GameUpdates, loaded.GameUpdates);
         Assert.Equal(written.LauncherUpdates, loaded.LauncherUpdates);
         Assert.Equal(written.NotificationReach, loaded.NotificationReach);
-        Assert.Equal(30, loaded.UpdateCheckMinutes);
         Assert.True(loaded.StartWithSystem);
         Assert.True(loaded.WantsTray);
     }
@@ -146,7 +141,6 @@ public sealed class LauncherSettingsStoreTests : IDisposable
         Assert.Equal(GameUpdateModes.Download, loaded.GameUpdates);
         Assert.Equal(LauncherUpdateModes.Automatic, loaded.LauncherUpdates);
         Assert.Equal(NotificationReaches.InApp, loaded.NotificationReach);
-        Assert.Equal(UpdateCheckInterval.MinimumMinutes, loaded.UpdateCheckMinutes);
         // startWithSystem was true, but the reach it belongs to is not the tray one — so an autostart
         // entry cannot be justified by a setting that no longer has a reason to exist.
         Assert.False(loaded.StartWithSystem);
@@ -290,125 +284,122 @@ public class AnnouncedVersionsTests
     }
 }
 
-/// <summary>The polling loop, driven by a fake sleep so a four-hour interval takes no time.</summary>
+/// <summary>The polling loop, driven by a fake sleep and a fake clock so twelve hours take no time.</summary>
 public class UpdateSchedulerTests
 {
-    /// <summary>Stands in for Task.Delay: records what it was asked to wait and returns at once.</summary>
-    private sealed class FakeSleep
+    private static readonly DateTimeOffset T0 = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    /// <summary>Stands in for Task.Delay and the wall clock together. Each sleep moves the clock by
+    /// what was asked for, plus whatever <see cref="Suspend"/> says the machine spent asleep. After
+    /// <c>stopAfter</c> sleeps it parks until cancelled, so the number of completed iterations — and
+    /// so the number of checks — is exact rather than whatever the loop managed before StopAsync.</summary>
+    private sealed class FakeTime(int stopAfter)
     {
+        public DateTimeOffset Now { get; private set; } = T0;
         public List<TimeSpan> Waits { get; } = new();
+        public Func<int, TimeSpan> Suspend { get; init; } = _ => TimeSpan.Zero;
+
         private readonly TaskCompletionSource _drained = new();
-        private readonly int _stopAfter;
-
-        public FakeSleep(int stopAfter) => _stopAfter = stopAfter;
-
         public Task Drained => _drained.Task;
 
         public async Task SleepAsync(TimeSpan delay, CancellationToken ct)
         {
+            int n;
             lock (Waits)
             {
                 Waits.Add(delay);
-                if (Waits.Count >= _stopAfter)
-                    _drained.TrySetResult();
+                n = Waits.Count;
             }
-            // Yield rather than block, so the loop stays a loop and the test does not spin a thread.
+            if (n > stopAfter)
+            {
+                _drained.TrySetResult();
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            Now += delay + Suspend(n);
             await Task.Yield();
-            ct.ThrowIfCancellationRequested();
         }
     }
 
-    [Fact]
-    public async Task It_checks_on_the_configured_interval()
+    private static int WakesPerPeriod =>
+        (int)(UpdateScheduler.Period / UpdateScheduler.WakeInterval);
+
+    private static async Task<int> Run(FakeTime time, Func<CancellationToken, Task>? check = null)
     {
         var checks = 0;
-        var sleep = new FakeSleep(stopAfter: 3);
         using var scheduler = new UpdateScheduler(
-            _ => { Interlocked.Increment(ref checks); return Task.CompletedTask; },
-            () => 60,
-            sleep.SleepAsync);
+            async ct =>
+            {
+                Interlocked.Increment(ref checks);
+                if (check is not null)
+                    await check(ct);
+            },
+            () => time.Now,
+            time.SleepAsync);
 
         scheduler.Start();
-        await sleep.Drained;
+        await time.Drained;
         await scheduler.StopAsync();
+        return checks;
+    }
 
-        Assert.True(checks >= 2, $"expected repeated checks, got {checks}");
-        Assert.All(sleep.Waits, w => Assert.Equal(TimeSpan.FromMinutes(60), w));
+    [Fact]
+    public void The_schedule_is_twelve_hours()
+    {
+        Assert.Equal(TimeSpan.FromHours(12), UpdateScheduler.Period);
+    }
+
+    [Fact]
+    public async Task Nothing_is_checked_before_a_full_period_has_passed()
+    {
+        // The startup check has just happened; the loop must not repeat it.
+        var time = new FakeTime(stopAfter: WakesPerPeriod - 1);
+        Assert.Equal(0, await Run(time));
+    }
+
+    [Fact]
+    public async Task It_checks_once_per_period()
+    {
+        var time = new FakeTime(stopAfter: 2 * WakesPerPeriod);
+
+        Assert.Equal(2, await Run(time));
+        // Every wake-up is the short one — the period is measured on the clock, not slept through.
+        Assert.All(time.Waits, w => Assert.Equal(UpdateScheduler.WakeInterval, w));
+    }
+
+    [Fact]
+    public async Task Time_spent_suspended_counts_toward_the_period()
+    {
+        // The machine sleeps overnight between the second and third wake-ups. A single long
+        // Task.Delay would not have counted that time; the clock does.
+        var time = new FakeTime(stopAfter: 3) { Suspend = n => n == 2 ? TimeSpan.FromHours(13) : TimeSpan.Zero };
+
+        Assert.Equal(1, await Run(time));
     }
 
     [Fact]
     public async Task A_failing_check_does_not_stop_the_ones_after_it()
     {
-        var checks = 0;
-        var sleep = new FakeSleep(stopAfter: 4);
-        using var scheduler = new UpdateScheduler(
-            _ =>
-            {
-                Interlocked.Increment(ref checks);
-                // The realistic case: the box woke from sleep with no network yet.
-                throw new HttpRequestException("no route to host");
-            },
-            () => 30,
-            sleep.SleepAsync);
+        var time = new FakeTime(stopAfter: 3) { Suspend = _ => UpdateScheduler.Period };
 
-        scheduler.Start();
-        await sleep.Drained;
-        await scheduler.StopAsync();
+        // The realistic case: the box woke from sleep with no network yet.
+        var checks = await Run(time, _ => throw new HttpRequestException("no route to host"));
 
-        Assert.True(checks >= 2, $"a throwing check killed the loop after {checks}");
-    }
-
-    [Fact]
-    public async Task An_interval_of_zero_parks_the_loop_without_checking()
-    {
-        var checks = 0;
-        var sleep = new FakeSleep(stopAfter: 3);
-        using var scheduler = new UpdateScheduler(
-            _ => { Interlocked.Increment(ref checks); return Task.CompletedTask; },
-            () => UpdateCheckInterval.Never,
-            sleep.SleepAsync);
-
-        scheduler.Start();
-        await sleep.Drained;
-        await scheduler.StopAsync();
-
-        Assert.Equal(0, checks);
-        // Parked, not dead: it keeps re-reading the interval so turning checks back on resumes them.
-        Assert.All(sleep.Waits, w => Assert.Equal(UpdateScheduler.ParkedPoll, w));
-    }
-
-    [Fact]
-    public async Task The_interval_is_re_read_each_tick_so_a_settings_change_lands()
-    {
-        var minutes = 60;
-        var sleep = new FakeSleep(stopAfter: 4);
-        using var scheduler = new UpdateScheduler(
-            _ =>
-            {
-                minutes = 15; // as if the player had just changed it in Settings
-                return Task.CompletedTask;
-            },
-            () => minutes,
-            sleep.SleepAsync);
-
-        scheduler.Start();
-        await sleep.Drained;
-        await scheduler.StopAsync();
-
-        Assert.Equal(TimeSpan.FromMinutes(60), sleep.Waits[0]);
-        Assert.Contains(sleep.Waits, w => w == TimeSpan.FromMinutes(15));
+        Assert.Equal(3, checks);
     }
 
     [Fact]
     public async Task Start_is_idempotent()
     {
-        var sleep = new FakeSleep(stopAfter: 2);
-        using var scheduler = new UpdateScheduler(_ => Task.CompletedTask, () => 60, sleep.SleepAsync);
+        var time = new FakeTime(stopAfter: 2);
+        using var scheduler = new UpdateScheduler(_ => Task.CompletedTask, () => time.Now, time.SleepAsync);
 
         scheduler.Start();
         scheduler.Start(); // a second reach for the same loop must not produce two of them
 
-        await sleep.Drained;
+        await time.Drained;
         await scheduler.StopAsync();
+
+        // One loop: exactly stopAfter + 1 sleeps were begun (the last is the parked one).
+        Assert.Equal(3, time.Waits.Count);
     }
 }

@@ -69,20 +69,33 @@ public static class UpdateAvailability
     }
 }
 
-/// <summary>Re-checks the feed on a timer for as long as the launcher is running.
+/// <summary>Re-checks the feed every <see cref="Period"/> for as long as the launcher is running.
+/// The launcher also checks once at startup, before this is started — so the schedule is "on
+/// start, then every twelve hours", and it is not a setting.
 ///
-/// A loop with an injectable sleep rather than a <see cref="System.Threading.Timer"/>, for two
-/// reasons. Tests can drive it without waiting hours of wall clock. And a timer would fire a second
-/// check while the first is still in flight on a slow connection, which on the beta channel means
-/// two unauthenticated GitHub API calls stacking against a 60/hour budget; a loop cannot overlap
-/// with itself.
+/// Twelve hours is twice a day against a budget of 60 requests/hour: the beta channel asks the
+/// unauthenticated GitHub API first (see <see cref="ChannelFeeds"/>), and at this rate that budget
+/// stops being something a player can spend by accident.
 ///
-/// The interval is re-read every iteration, so changing it in settings takes effect at the next
-/// tick without anything having to restart the scheduler.</summary>
+/// The period is measured on the wall clock, not by one long sleep. A sleeping machine does not
+/// advance a <see cref="Task.Delay(TimeSpan, CancellationToken)"/> on every platform, so a laptop
+/// that is suspended every night could otherwise go days without a check. Instead the loop wakes
+/// every <see cref="WakeInterval"/> — a clock comparison, no network — and checks once enough real
+/// time has passed.
+///
+/// A loop rather than a <see cref="System.Threading.Timer"/> so a slow check cannot overlap the next
+/// one, and with injectable sleep and clock so tests do not wait twelve hours.</summary>
 public sealed class UpdateScheduler : IDisposable
 {
+    /// <summary>Time between background checks.</summary>
+    public static readonly TimeSpan Period = TimeSpan.FromHours(12);
+
+    /// <summary>How often the loop looks at the clock. Also the most a check can be late by after
+    /// the machine wakes up.</summary>
+    public static readonly TimeSpan WakeInterval = TimeSpan.FromMinutes(30);
+
     private readonly Func<CancellationToken, Task> _check;
-    private readonly Func<int> _intervalMinutes;
+    private readonly Func<DateTimeOffset> _now;
     private readonly Func<TimeSpan, CancellationToken, Task> _sleep;
     private readonly object _gate = new();
 
@@ -91,24 +104,20 @@ public sealed class UpdateScheduler : IDisposable
 
     /// <param name="check">The check itself. Exceptions out of it are swallowed — a failed check is
     /// an ordinary event (the box is asleep, the wifi is off) and must not stop the ones after it.</param>
-    /// <param name="intervalMinutes">Read fresh each tick; <see cref="UpdateCheckInterval.Never"/>
-    /// parks the loop instead of ending it, so turning the interval back on resumes checking.</param>
+    /// <param name="now">Seam for tests. Defaults to <see cref="DateTimeOffset.UtcNow"/>.</param>
     /// <param name="sleep">Seam for tests. Defaults to <see cref="Task.Delay(TimeSpan, CancellationToken)"/>.</param>
     public UpdateScheduler(
         Func<CancellationToken, Task> check,
-        Func<int> intervalMinutes,
+        Func<DateTimeOffset>? now = null,
         Func<TimeSpan, CancellationToken, Task>? sleep = null)
     {
         _check = check;
-        _intervalMinutes = intervalMinutes;
+        _now = now ?? (() => DateTimeOffset.UtcNow);
         _sleep = sleep ?? Task.Delay;
     }
 
-    /// <summary>How long a parked loop waits before re-reading the interval. Short enough that
-    /// re-enabling checks in settings feels immediate, and it costs nothing — no network here.</summary>
-    public static readonly TimeSpan ParkedPoll = TimeSpan.FromMinutes(1);
-
-    /// <summary>Idempotent: a second call while running does nothing.</summary>
+    /// <summary>Idempotent: a second call while running does nothing. The first period is counted
+    /// from here, so call it right after the startup check rather than before it.</summary>
     public void Start()
     {
         lock (_gate)
@@ -116,7 +125,7 @@ public sealed class UpdateScheduler : IDisposable
             if (_loop is not null)
                 return;
             _cts = new CancellationTokenSource();
-            _loop = RunAsync(_cts.Token);
+            _loop = RunAsync(_now(), _cts.Token);
         }
     }
 
@@ -160,25 +169,26 @@ public sealed class UpdateScheduler : IDisposable
         cts.Dispose();
     }
 
-    private async Task RunAsync(CancellationToken ct)
+    private async Task RunAsync(DateTimeOffset lastCheck, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
-            var minutes = UpdateCheckInterval.Normalize(_intervalMinutes());
             try
             {
-                await _sleep(minutes == UpdateCheckInterval.Never
-                    ? ParkedPoll
-                    : TimeSpan.FromMinutes(minutes), ct);
+                await _sleep(WakeInterval, ct);
             }
             catch (OperationCanceledException)
             {
                 return;
             }
 
-            if (ct.IsCancellationRequested || minutes == UpdateCheckInterval.Never)
+            var now = _now();
+            if (ct.IsCancellationRequested || now - lastCheck < Period)
                 continue;
 
+            // Counted from the attempt, not the success: a check that failed because the machine
+            // woke up offline is retried on schedule, not every half hour until the wifi is back.
+            lastCheck = now;
             try
             {
                 await _check(ct);
@@ -202,7 +212,7 @@ public sealed class UpdateScheduler : IDisposable
 }
 
 /// <summary>Remembers which versions have already been announced, so a launcher left open for a
-/// week does not toast the same release every four hours.
+/// week does not toast the same release twice a day.
 ///
 /// In memory and not on disk on purpose: the thing being deduplicated is a notification, and a
 /// player who quit and reopened the launcher has plausibly forgotten. Once per version per run is

@@ -80,21 +80,16 @@ public partial class SettingsViewModel : ObservableObject
 
     // Sections: visible when their tab is selected, or — while searching — when anything inside
     // them matches. Rows within a visible section are all shown when not searching, and filtered to
-    // the matches when searching, so a hit on the check interval does not drag the whole
-    // notifications block along with it.
+    // the matches when searching, so a hit on the game data folder does not drag the install
+    // location along with it.
     public bool ShowChannel => SectionVisible(SettingsTabs.Channel, SettingsSearch.Channel);
     public bool ShowGameUpdates => SectionVisible(SettingsTabs.GameUpdates, SettingsSearch.GameUpdates);
     public bool ShowLauncherUpdates => SectionVisible(SettingsTabs.LauncherUpdates, SettingsSearch.LauncherUpdates);
-
-    public bool ShowNotifications => SectionVisible(SettingsTabs.Notifications,
-        SettingsSearch.Reach, SettingsSearch.Autostart, SettingsSearch.Interval);
+    public bool ShowNotifications => SectionVisible(SettingsTabs.Notifications, SettingsSearch.Tray);
 
     public bool ShowFolders => SectionVisible(SettingsTabs.Folders,
         SettingsSearch.InstallRoot, SettingsSearch.GameData);
 
-    public bool ShowReachRow => RowVisible(SettingsSearch.Reach);
-    public bool ShowAutostartRow => RowVisible(SettingsSearch.Autostart);
-    public bool ShowIntervalRow => RowVisible(SettingsSearch.Interval);
     public bool ShowInstallRootRow => RowVisible(SettingsSearch.InstallRoot);
     public bool ShowGameDataRow => RowVisible(SettingsSearch.GameData);
 
@@ -114,7 +109,6 @@ public partial class SettingsViewModel : ObservableObject
                      nameof(NotificationsTab), nameof(FoldersTab),
                      nameof(ShowChannel), nameof(ShowGameUpdates), nameof(ShowLauncherUpdates),
                      nameof(ShowNotifications), nameof(ShowFolders),
-                     nameof(ShowReachRow), nameof(ShowAutostartRow), nameof(ShowIntervalRow),
                      nameof(ShowInstallRootRow), nameof(ShowGameDataRow),
                  ])
             OnPropertyChanged(name);
@@ -142,23 +136,8 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _launcherUpdatesOff;
 
     // ── notifications ──────────────────────────────────────────────────────────────────────────
-    [ObservableProperty] private bool _inAppReach = true;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(StartWithSystemEnabled))]
-    private bool _systemReach;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(StartWithSystemEnabled))]
-    private bool _backgroundReach;
-
-    [ObservableProperty] private bool _startWithSystem;
-
-    /// <summary>Minutes between background checks, as text because it is bound to a TextBox and an
-    /// empty box during editing must not read as zero (which means "startup only").</summary>
-    [ObservableProperty] private string _checkIntervalText = "";
-
-    public bool StartWithSystemEnabled => BackgroundReach;
+    /// <summary>Stay in the tray when closed and start at login — see <see cref="TrayChoice"/>.</summary>
+    [ObservableProperty] private bool _keepInTray;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(InstallRootHint))]
@@ -384,18 +363,15 @@ public partial class SettingsViewModel : ObservableObject
             _moveConfirmed = false;
         }
 
-        var reach = BackgroundReach ? NotificationReaches.Background
-            : SystemReach ? NotificationReaches.System
-            : NotificationReaches.InApp;
+        // Applied before the save so a failure can be reflected in what gets stored: the file must
+        // never claim a login entry that was not written. Left alone when the box was never ticked
+        // and nothing was chosen yet, so saving an unrelated setting does not answer the banner's
+        // question for the player.
+        var (withTray, autostartProblem) = !KeepInTray && !_saved.HasChosenNotificationReach
+            ? (_saved, null)
+            : TrayChoice.Apply(_saved, KeepInTray);
 
-        // Applied before the save so a failure can be reflected in what gets stored, the same way
-        // the first-run sheet does it: the file must never claim a login entry that was not written.
-        var wantsAutostart = reach == NotificationReaches.Background && StartWithSystem;
-        var autostartProblem = wantsAutostart != (_saved.StartWithSystem && _saved.WantsTray)
-            ? Autostart.Set(wantsAutostart)
-            : null;
-
-        var settings = _saved with
+        var settings = withTray with
         {
             Channel = BetaChannel ? ReleaseChannels.Beta : ReleaseChannels.Stable,
             InstallRoot = chosen,
@@ -405,9 +381,6 @@ public partial class SettingsViewModel : ObservableObject
             LauncherUpdates = LauncherUpdatesOff ? LauncherUpdateModes.Off
                 : LauncherNotifyOnly ? LauncherUpdateModes.Notify
                 : LauncherUpdateModes.Automatic,
-            NotificationReach = reach,
-            UpdateCheckMinutes = ParsedInterval(),
-            StartWithSystem = wantsAutostart && autostartProblem is null,
         };
 
         try
@@ -467,39 +440,21 @@ public partial class SettingsViewModel : ObservableObject
         LauncherNotifyOnly = launcher == LauncherUpdateModes.Notify;
         LauncherUpdatesOff = launcher == LauncherUpdateModes.Off;
 
-        // Unset shows as in-app: the sheet is a set of radio buttons and one of them has to be on.
-        // It stays unset on disk until Save, so a player who opens Settings and cancels still gets
-        // the first-run question.
-        var reach = NotificationReaches.Normalize(_saved.NotificationReach);
-        InAppReach = reach is NotificationReaches.InApp or NotificationReaches.Unset;
-        SystemReach = reach == NotificationReaches.System;
-        BackgroundReach = reach == NotificationReaches.Background;
-        StartWithSystem = _saved.StartWithSystem;
-
-        CheckIntervalText = _saved.UpdateCheckMinutes == UpdateCheckInterval.Never
-            ? "0"
-            : _saved.UpdateCheckMinutes.ToString();
+        KeepInTray = _saved.WantsTray;
 
         StatusText = "";
         ConfirmVisible = false;
         _moveConfirmed = false;
     }
 
-    /// <summary>Adopt settings changed somewhere else — the first-run sheet writes the same file,
-    /// and this one must not overwrite that choice with the copy it loaded at construction.</summary>
+    /// <summary>Adopt settings changed somewhere else — the update banner's tray question writes the
+    /// same file, and this one must not overwrite that answer with the copy it loaded earlier.</summary>
     public void Reload(LauncherSettings settings)
     {
         _saved = settings;
         if (!IsOpen)
             LoadFromSaved();
     }
-
-    /// <summary>Blank or unparseable keeps whatever was saved rather than silently becoming 0,
-    /// which would mean "stop checking" — a typo must not turn background checks off.</summary>
-    private int ParsedInterval() =>
-        int.TryParse(CheckIntervalText.Trim(), out var minutes)
-            ? UpdateCheckInterval.Normalize(minutes)
-            : _saved.UpdateCheckMinutes;
 
     /// <summary>Blank, or the default root itself, stores as null so the setting keeps tracking the
     /// platform default instead of freezing today's expansion of it.</summary>

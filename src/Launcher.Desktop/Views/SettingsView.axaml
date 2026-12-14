@@ -102,31 +102,11 @@
             <StackPanel Spacing="4" IsVisible="{Binding ShowNotifications}">
               <TextBlock Text="Update notifications" Foreground="#e8ecf4" FontSize="13" FontWeight="SemiBold"/>
 
-              <StackPanel Spacing="4" IsVisible="{Binding ShowReachRow}">
-                <RadioButton GroupName="reach" IsChecked="{Binding InAppReach}"
-                             Content="Only inside the launcher" Foreground="#aeb7c6" FontSize="13"/>
-                <RadioButton GroupName="reach" IsChecked="{Binding SystemReach}"
-                             Content="Desktop notifications while the launcher is open"
-                             Foreground="#aeb7c6" FontSize="13"/>
-                <RadioButton GroupName="reach" IsChecked="{Binding BackgroundReach}"
-                             Content="Keep checking in the background (stays in the tray when closed)"
-                             Foreground="#aeb7c6" FontSize="13"/>
-              </StackPanel>
-
-              <CheckBox IsChecked="{Binding StartWithSystem}" IsEnabled="{Binding StartWithSystemEnabled}"
-                        IsVisible="{Binding ShowAutostartRow}"
-                        Content="Start the launcher when I log in" Foreground="#aeb7c6" FontSize="13"
-                        Margin="24,0,0,0"/>
-
-              <Grid ColumnDefinitions="Auto,8,72,8,*" Margin="24,4,0,0"
-                    IsVisible="{Binding ShowIntervalRow}">
-                <TextBlock Grid.Column="0" Text="Check every" Foreground="#aeb7c6" FontSize="11"
-                           VerticalAlignment="Center"/>
-                <TextBox Grid.Column="2" Text="{Binding CheckIntervalText}" FontSize="11"/>
-                <TextBlock Grid.Column="4" Text="minutes (0 = only when the launcher starts; minimum 15)"
-                           Foreground="#8892a6" FontSize="11" VerticalAlignment="Center"
-                           TextWrapping="Wrap"/>
-              </Grid>
+              <CheckBox IsChecked="{Binding KeepInTray}"
+                        Content="Keep running in the tray to notify me about updates"
+                        Foreground="#aeb7c6" FontSize="13"/>
+              <TextBlock Text="Closing the window leaves the launcher in the tray, and it starts when you log in. Quit it from the tray menu."
+                         TextWrapping="Wrap" Foreground="#8892a6" FontSize="11" Margin="24,2,0,0"/>
             </StackPanel>
 
             <!-- ── folders ──────────────────────────────────────────────────────────────────── -->

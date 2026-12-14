@@ -36,12 +36,27 @@
       <Border Grid.Row="1" IsVisible="{Binding BannerVisible}" Margin="0,0,0,14"
               Background="#1d2f45" BorderBrush="#2a72b5" BorderThickness="1" CornerRadius="8"
               Padding="14,10">
-        <Grid ColumnDefinitions="*,Auto">
-          <TextBlock Grid.Column="0" Text="{Binding BannerText}" Foreground="#cfe4f7"
-                     TextWrapping="Wrap" VerticalAlignment="Center"/>
-          <Button Grid.Column="1" Content="Dismiss" Command="{Binding DismissBannerCommand}"
-                  Padding="12,4" Background="Transparent" Foreground="#8fb6dd"/>
-        </Grid>
+        <StackPanel Spacing="8">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Grid.Column="0" Text="{Binding BannerText}" Foreground="#cfe4f7"
+                       TextWrapping="Wrap" VerticalAlignment="Center"/>
+            <Button Grid.Column="1" Content="Dismiss" Command="{Binding DismissBannerCommand}"
+                    Padding="12,4" Background="Transparent" Foreground="#8fb6dd"/>
+          </Grid>
+
+          <!-- Asked once, here rather than on first start: an update on screen is the first moment
+               the question means anything. "Yes" keeps the launcher in the tray and starts it at
+               login; either answer is remembered and the line does not come back. -->
+          <Grid ColumnDefinitions="*,Auto,8,Auto" IsVisible="{Binding TrayQuestionVisible}">
+            <TextBlock Grid.Column="0" Text="Want to hear about updates when the launcher is closed?"
+                       Foreground="#8fb6dd" FontSize="12" TextWrapping="Wrap"
+                       VerticalAlignment="Center"/>
+            <Button Grid.Column="1" Content="Yes" Command="{Binding KeepInTrayCommand}"
+                    Padding="12,3" FontSize="12" Background="#2a72b5" Foreground="White"/>
+            <Button Grid.Column="3" Content="No thanks" Command="{Binding DeclineTrayCommand}"
+                    Padding="12,3" FontSize="12" Background="Transparent" Foreground="#8fb6dd"/>
+          </Grid>
+        </StackPanel>
       </Border>
 
       <!-- body: install state | release notes -->
@@ -135,12 +150,6 @@
          disables itself while a build is running. -->
     <Border Background="#f00d1017" IsVisible="{Binding SourceBuild.IsOpen}">
       <views:SourceBuildView DataContext="{Binding SourceBuild}"/>
-    </Border>
-
-    <!-- Over everything, including Settings: this is asked once, before anything has had a chance
-         to notify, so that the first notification a player sees is never one they had no say in. -->
-    <Border Background="#f80d1017" IsVisible="{Binding FirstRun.IsOpen}">
-      <views:FirstRunView DataContext="{Binding FirstRun}"/>
     </Border>
   </Panel>
 </Window>

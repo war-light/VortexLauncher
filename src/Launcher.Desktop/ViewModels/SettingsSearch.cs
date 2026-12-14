@@ -14,23 +14,21 @@ public static class SettingsTabs
 
 /// <summary>What each searchable row in the settings sheet can be found by.
 ///
-/// Keywords, not labels. A player looking for the update interval types "how often" or "frequency",
-/// not "Check every", and someone looking for where the game lives types "disk" or "drive" before
+/// Keywords, not labels. A player looking for the tray option types "startup" or "login", not
+/// "Keep running", and someone looking for where the game lives types "disk" or "drive" before
 /// they type "install root". Matching only on visible text would fail all of those, so each row
 /// carries the words somebody would actually reach for — including the words used by the settings
 /// UI of whatever launcher they used last.
 ///
-/// The rows are deliberately coarser than the controls. "Notification reach" is one row covering
-/// three radio buttons, because a search that surfaced one radio button out of a group would show a
+/// The rows are deliberately coarser than the controls. "Game updates" is one row covering three
+/// radio buttons, because a search that surfaced one radio button out of a group would show a
 /// choice with no alternatives to choose between.</summary>
 public static class SettingsSearch
 {
     public const string Channel = "channel";
     public const string GameUpdates = "game-updates";
     public const string LauncherUpdates = "launcher-updates";
-    public const string Reach = "reach";
-    public const string Autostart = "autostart";
-    public const string Interval = "interval";
+    public const string Tray = "tray";
     public const string InstallRoot = "install-root";
     public const string GameData = "game-data";
 
@@ -43,12 +41,9 @@ public static class SettingsSearch
             + "notify only manual patch new version",
         [LauncherUpdates] =
             "launcher updates update self-update automatic auto notify off disable restart version",
-        [Reach] =
-            "notifications notify desktop system toast tray background banner alerts popup tell me",
-        [Autostart] =
-            "start with system startup login boot autostart run at launch windows startup",
-        [Interval] =
-            "check every interval minutes frequency how often poll refresh schedule background check",
+        [Tray] =
+            "notifications notify desktop system toast tray background banner alerts popup tell me "
+            + "start with system startup login boot autostart run at launch minimize close",
         [InstallRoot] =
             "install location folder directory path where games builds stored disk drive move "
             + "relocate library ssd space",

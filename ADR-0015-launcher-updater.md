@@ -198,13 +198,15 @@ and the restart requires that no install, no game, and no open sheet is in fligh
 unconditionally, quietly serving prerelease launchers to stable-channel players. One channel, both
 artifacts.
 
-**Notification reach is asked, not defaulted.** In-app banner, native OS notification, or a
-tray-resident process that keeps checking with the window closed. This is the only preference here
-with no defensible default: the answer turns on whether the player wants a process of ours resident
-on their machine, and nothing on disk can infer that. Defaulting to the quietest reach would mean
-the feature silently does not work for anyone who does not already keep the launcher open;
-defaulting to the loudest would install a background process nobody agreed to. So it is the single
-question first run asks, and nothing notifies until it is answered.
+**Notification reach is asked in context, not up front.** In-app banner, or a tray-resident process
+that starts at login and keeps checking with the window closed. The answer turns on whether the
+player wants a process of ours resident on their machine, so it is asked rather than defaulted —
+but not on first start, where it was originally a blocking sheet: "how should we tell you about
+updates" means nothing before the player has seen one, and stood between them and Play. The
+launcher starts banner-only, and the first update banner carries one yes/no line; the answer is
+remembered. An earlier middle option (OS notifications only while the window was open) was dropped:
+with the window open, the banner has already said it. Checks run at startup and every 12 hours
+(wall clock), not configurable.
 
 **Unknown settings never escalate.** Every mode string is normalized on load, and an unrecognised
 value reads as the shipped default — never as the more eager option, never as a promotion from

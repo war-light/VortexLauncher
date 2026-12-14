@@ -58,8 +58,8 @@ public class App : Application
             if (!startHidden)
                 _window.Show();
 
-            // The tray can be turned on and off from Settings without a restart.
-            _vm.Settings.Applied += s =>
+            // The tray can be turned on and off from Settings or the update banner without a restart.
+            _vm.SettingsChanged += s =>
             {
                 if (s.WantsTray)
                     InstallTray();
@@ -68,11 +68,6 @@ public class App : Application
                     _tray?.Dispose();
                     _tray = null;
                 }
-            };
-            _vm.FirstRun.Chosen += s =>
-            {
-                if (s.WantsTray)
-                    InstallTray();
             };
         }
 

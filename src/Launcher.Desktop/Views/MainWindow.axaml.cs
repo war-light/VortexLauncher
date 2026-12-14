@@ -19,10 +19,7 @@ public partial class MainWindow : Window
     /// two reasons. Cancel reverts the edits, which is what clicking away from a dialog means
     /// everywhere else. And the command already refuses while a relocation is in flight, so the one
     /// case where dismissing the sheet would be destructive is covered without restating the rule
-    /// here — <c>CanExecute</c> false means Execute does nothing.
-    ///
-    /// Deliberately not wired to the first-run sheet. That one asks the question that gates every
-    /// notification, and dismissing it by missing the panel would answer it by accident.</summary>
+    /// here — <c>CanExecute</c> false means Execute does nothing.</summary>
     private void OnSettingsBackdropPressed(object? sender, PointerPressedEventArgs e)
     {
         if (!ReferenceEquals(e.Source, SettingsBackdrop))

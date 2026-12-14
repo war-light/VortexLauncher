@@ -164,15 +164,21 @@ startup check, which terminates the process with no regard for an install in fli
 `prerelease: true` unconditionally, serving prerelease launchers to players on the stable channel.
 Checking and restarting are now separate calls and the restart is gated on nothing being in flight.
 
-**Being told** (`notificationReach`) is the one preference with no defensible default, because the
-honest answer turns on whether the player wants a resident process — which nothing on disk can say.
-So it is the single question first run asks, and until it is answered nothing notifies:
+**Being told** (`notificationReach`) is not asked on first start. A player who has just opened the
+launcher wants to play, and "how should we tell you about updates" means nothing before they have
+seen one. So the launcher starts banner-only, and the first update banner carries one line — *Want
+to hear about updates when the launcher is closed?* **Yes** / **No thanks** — whose answer is
+remembered. Settings has the same switch as a single checkbox.
 
 | Reach | What it costs | What it gets |
 |---|---|---|
-| `in-app` | nothing | a banner, next time the launcher is opened |
-| `system` | a notification per new version | a native OS notification while the launcher runs |
-| `background` | a tray-resident process, optionally started at login | notice without the launcher being open |
+| `unset` / `in-app` | nothing | a banner, next time the launcher is opened |
+| `background` | a tray-resident process, started at login | a native OS notification without the launcher being open |
+
+The tray and starting at login are one switch: a tray launcher that does not come back after a
+reboot only hears about updates for as long as the session that opened it lasts. A stored `system`
+reach (desktop notifications only while the window was open, since retired) loads as `in-app` and
+counts as answered.
 
 `SystemNotifier` shells out per platform — `notify-send`, `osascript`, and a PowerShell/WinRT toast
 on Windows — rather than binding an OS API, because the maintained Windows toast package
@@ -186,11 +192,13 @@ the launcher, and on Windows a toast is attributed to an AppUserModelID, so it i
 `dotnet run` dev build with no Start Menu shortcut — the same shape as self-update. Anything that
 fails degrades to the banner, which has already said the same thing.
 
-Background checks run on a loop, not a timer, so a slow connection cannot stack a second check on
-top of the first. The interval (`updateCheckMinutes`, default 240) has a 15-minute floor for a
-reason: the beta channel asks `GitHubApiFeed` *first* (`ChannelFeeds`), and that is unauthenticated
-GitHub API at 60 requests/hour. Now that beta is the default channel, that floor is load-bearing for
-every install rather than for the ones that opted in.
+The launcher checks once when it starts and then every 12 hours, and that schedule is not a setting.
+Twice a day keeps the beta channel well inside its budget: beta asks `GitHubApiFeed` *first*
+(`ChannelFeeds`), and that is unauthenticated GitHub API at 60 requests/hour. The 12 hours are
+measured on the wall clock — the loop wakes every 30 minutes and compares — because a single long
+`Task.Delay` does not count time spent suspended on every platform, and a laptop that sleeps every
+night would otherwise go days without a check. It is a loop, not a timer, so a slow connection
+cannot stack a second check on top of the first.
 
 **Not covered:** the CLI. `vortex install`/`update` still read `LauncherHttp.DefaultFeed` directly
 and honour neither `channel` nor any of these settings — `vortex update --check` is the only
@@ -522,10 +530,10 @@ vpk pack --packId VortexLauncher --packVersion <ver> --packDir pub --mainExe Vor
 - No settings UI — **fixed**. Five tabs (channel, game updates, launcher updates, notifications,
   folders) with a pinned Cancel/Save footer, and a search box over the top that filters to matching
   rows *across* tabs — which is why the sections are a flat self-hiding list rather than a
-  `TabControl`: one query has to be able to put the check interval and the install folder on screen
-  together, and no tab holds both. Keywords live in
+  `TabControl`: one query has to be able to put rows from different tabs on screen together, and no
+  tab holds more than one of them. Keywords live in
   `src/Launcher.Desktop/ViewModels/SettingsSearch.cs`, and they are the words a player would reach
-  for ("how often", "disk", "saves"), not the labels. Clicking the backdrop dismisses the sheet
+  for ("login", "disk", "saves"), not the labels. Clicking the backdrop dismisses the sheet
   through `CancelCommand`, so it discards edits and refuses while a relocation is in flight.
 - **The game's user directory can be opened, not moved.** The Folders tab shows it beside the
   install location with an Open button for each. Only the install location is a picker: Godot
@@ -541,7 +549,7 @@ vpk pack --packId VortexLauncher --packVersion <ver> --packDir pub --mainExe Vor
   `UpdateManager.IsInstalled` and are inert without it, so what is exercised today is the check, the
   mode branching and the restart gate — not an actual restart into a new build. The Windows toast
   has the same gap for the same reason: it wants the Start Menu shortcut a Velopack install creates.
-- **The tray reach is the least exercised of the three.** Close-to-tray, the tray menu and autostart
+- **The tray reach is the least exercised path.** Close-to-tray, the tray menu and autostart
   registration are written and build, but autostart has only been reasoned about per platform, not
   run: `reg.exe` on Windows, `~/.config/autostart` on Linux, a LaunchAgent plist on macOS.
 - Release notes markdown — **fixed**. `MarkdownView` (`src/Launcher.Desktop/Controls/MarkdownView.cs`)

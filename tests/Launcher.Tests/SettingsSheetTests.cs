@@ -41,15 +41,10 @@ public class SettingsSheetTests
         Assert.True(vm.ShowNotifications);
         Assert.False(vm.ShowChannel);
         Assert.False(vm.ShowLauncherUpdates);
-
-        // Not searching, so every row inside the visible section shows.
-        Assert.True(vm.ShowReachRow);
-        Assert.True(vm.ShowAutostartRow);
-        Assert.True(vm.ShowIntervalRow);
     }
 
     /// <summary>The reason search exists: a player who does not know which tab a setting is filed
-    /// under. "folder" is on the Folders tab, "how often" is on Notifications, and neither query
+    /// under. "folder" is on the Folders tab, "login" is on Notifications, and neither query
     /// should require knowing that.</summary>
     [Theory]
     [InlineData("folder")]
@@ -67,20 +62,28 @@ public class SettingsSheetTests
     }
 
     [Theory]
-    [InlineData("how often")]
-    [InlineData("frequency")]
-    [InlineData("interval")]
-    public void Searching_finds_the_check_interval_by_what_a_player_would_call_it(string query)
+    [InlineData("tray")]
+    [InlineData("login")]
+    [InlineData("startup")]
+    [InlineData("notifications")]
+    public void Searching_finds_the_tray_option_by_what_a_player_would_call_it(string query)
     {
         var vm = Sheet();
         vm.SearchText = query;
 
         Assert.True(vm.ShowNotifications);
-        Assert.True(vm.ShowIntervalRow);
+        Assert.False(vm.ShowFolders);
+    }
 
-        // And narrows within the section: the reach radios are not what was asked for.
-        Assert.False(vm.ShowReachRow);
-        Assert.False(vm.ShowAutostartRow);
+    [Fact]
+    public void The_tray_box_reflects_the_saved_reach()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "vortex-settings-" + Guid.NewGuid().ToString("N"));
+        var store = new LauncherSettingsStore(dir);
+
+        Assert.False(new SettingsViewModel(store, new LauncherSettings()).KeepInTray);
+        Assert.True(new SettingsViewModel(store,
+            new LauncherSettings { NotificationReach = NotificationReaches.Background }).KeepInTray);
     }
 
     /// <summary>A hit spanning two tabs is the case a TabControl could not have rendered, and the

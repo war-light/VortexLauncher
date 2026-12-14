@@ -27,6 +27,11 @@
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Velopack" Version="1.2.0" />
   </ItemGroup>
+  <!-- Live XAML reload for dev (HotAvalonia): Debug only, so Release/published builds never carry it. -->
+  <ItemGroup Condition="'$(Configuration)' == 'Debug'">
+    <PackageReference Include="Avalonia.Markup.Xaml.Loader" Version="11.3.18" PrivateAssets="All" />
+    <PackageReference Include="HotAvalonia" Version="3.*" PrivateAssets="All" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Launcher.Core\Launcher.Core.csproj" />
   </ItemGroup>

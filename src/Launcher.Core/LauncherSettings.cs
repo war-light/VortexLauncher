@@ -48,8 +48,8 @@ public sealed record LauncherSettings
     /// Beta puts the DEFAULT path on <see cref="GitHubApiFeed"/> (<see cref="ChannelFeeds"/>),
     /// because the manifest redirect structurally cannot see a prerelease. That feed is
     /// unauthenticated GitHub API at 60 requests/hour, shared per source IP, where stable's is an
-    /// unmetered redirect. It is the reason <see cref="UpdateCheckInterval"/> has a floor at all,
-    /// and the reason that floor now applies to everyone rather than to the few who opted in.
+    /// unmetered redirect. It is the reason background checks are spaced twelve hours apart (see
+    /// <see cref="UpdateScheduler"/>), and why that spacing is fixed rather than a setting.
     ///
     /// It does not change the launcher's own updates. Velopack's GithubSource treats prerelease as
     /// "consider these too", not "only these", so a beta launcher still finds the full releases
@@ -69,17 +69,13 @@ public sealed record LauncherSettings
     /// <summary>See <see cref="LauncherUpdateModes"/>.</summary>
     public string LauncherUpdates { get; init; } = LauncherUpdateModes.Automatic;
 
-    /// <summary>See <see cref="NotificationReaches"/>. Defaults to unset so first run asks; it is the
-    /// one preference here with no defensible default, because the answer turns on whether the player
-    /// wants a resident process and nothing on disk can tell the launcher that.</summary>
+    /// <summary>See <see cref="NotificationReaches"/>. Defaults to unset, which behaves as the banner
+    /// only and makes the first update banner ask whether to keep running in the tray.</summary>
     public string NotificationReach { get; init; } = NotificationReaches.Unset;
 
-    /// <summary>Minutes between background feed checks; see <see cref="UpdateCheckInterval"/>.</summary>
-    public int UpdateCheckMinutes { get; init; } = UpdateCheckInterval.DefaultMinutes;
-
-    /// <summary>Start the launcher when the player logs in. Only meaningful under the background
-    /// reach — a launcher that autostarts to show a window nobody asked for is a nuisance, so the
-    /// two are set together and cleared together.</summary>
+    /// <summary>Whether a login entry was actually registered. Not a choice of its own: the tray
+    /// reach always asks for one, and this records whether that worked, so a dev build that cannot
+    /// register is not stored as autostarting.</summary>
     public bool StartWithSystem { get; init; }
 
     /// <summary>Derived from <see cref="Channel"/>, and kept out of the file for that reason: a
@@ -132,6 +128,7 @@ public sealed class LauncherSettingsStore
             // launcher can switch on these values without a default arm that means "corrupt file".
             // A schema-1 file simply has none of the update fields and picks up the defaults, which
             // is the whole migration: notify-reach lands on unset, so those players get asked once.
+            // A retired "updateCheckMinutes" key is ignored by the deserializer and dropped on save.
             return loaded with
             {
                 Schema = LauncherSettings.CurrentSchema,
@@ -140,7 +137,6 @@ public sealed class LauncherSettingsStore
                 GameUpdates = GameUpdateModes.Normalize(loaded.GameUpdates),
                 LauncherUpdates = LauncherUpdateModes.Normalize(loaded.LauncherUpdates),
                 NotificationReach = NotificationReaches.Normalize(loaded.NotificationReach),
-                UpdateCheckMinutes = UpdateCheckInterval.Normalize(loaded.UpdateCheckMinutes),
                 // A tray-only setting left true after the player moved off the background reach would
                 // autostart a launcher that no longer has a reason to be resident.
                 StartWithSystem = loaded.StartWithSystem

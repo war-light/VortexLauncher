@@ -55,6 +55,10 @@ public partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private bool _bannerVisible;
     [ObservableProperty] private string _bannerText = "";
 
+    /// <summary>The one-line "keep me posted when closed?" question inside the banner. Shown with the
+    /// first banner of a run until the player answers it, then never again.</summary>
+    [ObservableProperty] private bool _trayQuestionVisible;
+
     [ObservableProperty] private string _selfUpdateText = "";
 
     [ObservableProperty]
@@ -118,8 +122,9 @@ public partial class MainWindowViewModel : ObservableObject
     /// what is installed stays visible behind the thing that is about to produce another one.</summary>
     public SourceBuildViewModel SourceBuild { get; }
 
-    /// <summary>The first-run notification question, shown over everything else.</summary>
-    public FirstRunViewModel FirstRun { get; }
+    /// <summary>Raised whenever the saved settings change, from the Settings sheet or from the
+    /// banner's tray question, so the app can add or remove the tray icon to match.</summary>
+    public event Action<LauncherSettings>? SettingsChanged;
 
     /// <summary>Raised when something outside the window wants it on screen — the tray icon, or a
     /// second launch that found this instance already running.</summary>
@@ -149,14 +154,7 @@ public partial class MainWindowViewModel : ObservableObject
         Settings = new SettingsViewModel(_settingsStore, _settings);
         Settings.Applied += OnSettingsApplied;
 
-        FirstRun = new FirstRunViewModel(_settingsStore, _settings);
-        FirstRun.Chosen += OnFirstRunChosen;
-
-        // The interval is read through a lambda rather than captured, so a settings change reaches
-        // the running loop without it having to be torn down and rebuilt.
-        _scheduler = new UpdateScheduler(
-            BackgroundCheckAsync,
-            () => _settings.UpdateCheckMinutes);
+        _scheduler = new UpdateScheduler(BackgroundCheckAsync);
 
         ShowInstalled(_installs.LoadCurrent());
         _ = InitializeAsync();
@@ -189,14 +187,39 @@ public partial class MainWindowViewModel : ObservableObject
         ClearStaged();
         _latest = null;
         UpdateAvailable = false;
+        if (settings.HasChosenNotificationReach)
+            TrayQuestionVisible = false;
+        SettingsChanged?.Invoke(settings);
         _ = RefreshAsync();
     }
 
-    private void OnFirstRunChosen(LauncherSettings settings)
+    [RelayCommand]
+    private void KeepInTray() => AnswerTrayQuestion(keepInTray: true);
+
+    [RelayCommand]
+    private void DeclineTray() => AnswerTrayQuestion(keepInTray: false);
+
+    private void AnswerTrayQuestion(bool keepInTray)
     {
+        TrayQuestionVisible = false;
+        var (settings, problem) = TrayChoice.Apply(_settings, keepInTray);
+
+        try
+        {
+            _settingsStore.Save(settings);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The answer still applies to this run; it just will not be remembered.
+            problem = $"Couldn't save that choice ({ex.Message}) — it applies until you quit.";
+        }
+
         _settings = settings;
         _notifier = Notifiers.For(settings);
         Settings.Reload(settings);
+        SettingsChanged?.Invoke(settings);
+        if (problem is not null)
+            StatusText = problem;
     }
 
     private void ShowInstalled(InstalledState? state)
@@ -207,16 +230,11 @@ public partial class MainWindowViewModel : ObservableObject
 
     private async Task InitializeAsync()
     {
-        // Ask before doing anything that would notify, so the first notification a player sees is
-        // never one they had no chance to decline.
-        if (!_settings.HasChosenNotificationReach)
-            FirstRun.Open();
-
         _ = RunSelfUpdateAsync(); // inert for unpackaged dev builds
         await RefreshAsync();
 
-        // Only after the first check, so the loop's first sleep is a full interval rather than
-        // racing the startup check it would duplicate.
+        // Only after the startup check, so the first background one is a full period after it
+        // rather than racing the check it would duplicate.
         _scheduler.Start();
     }
 
@@ -254,7 +272,7 @@ public partial class MainWindowViewModel : ObservableObject
 
     /// <summary>A restart is only safe when nothing is in flight and nothing is running: an install
     /// would lose its staging directory, and the game is a child process of this one.</summary>
-    private bool CanRestartNow() => !Busy && !GameIsRunning && !FirstRun.IsOpen && !Settings.IsOpen;
+    private bool CanRestartNow() => !Busy && !GameIsRunning && !Settings.IsOpen;
 
     private bool GameIsRunning
     {
@@ -368,7 +386,7 @@ public partial class MainWindowViewModel : ObservableObject
     }
 
     /// <summary>Banner plus, if the reach allows it, a native notification — once per version per
-    /// run, so a launcher left open for a week does not repeat itself every four hours.</summary>
+    /// run, so a launcher left open for a week does not repeat itself twice a day.</summary>
     private void Announce(UpdateVerdict verdict)
     {
         if (!_announced.ShouldAnnounce(verdict.Version))
@@ -378,6 +396,9 @@ public partial class MainWindowViewModel : ObservableObject
             ? $"Vortex Arena {verdict.Version} is available to install."
             : $"Vortex Arena {verdict.Version} is available — you have {Installed.Version}.";
         BannerVisible = true;
+        // Asked here and not on first start: this is the first moment "tell me about updates" means
+        // anything, and the banner it would arrive in is already on screen.
+        TrayQuestionVisible = !_settings.HasChosenNotificationReach;
         _notifier.Notify("Vortex Arena update", BannerText);
     }
 
